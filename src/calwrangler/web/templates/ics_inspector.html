@@ -1,0 +1,179 @@
+{% extends "base.html" %}
+{% block title %}ICS Inspector — CalWrangler{% endblock %}
+{% block content %}
+
+<div class="card">
+  <div class="card-header">
+    <div>
+      <h2>Built-In ICS Inspector</h2>
+      <div class="small muted">Inspect parsed VEVENTs, VALARM reminders, RFC-5545 validity, and the raw generated <code>.ics</code> file.</div>
+    </div>
+    <div class="actions">
+      <button class="btn btn-primary" onclick="loadIcs()">Load / Refresh</button>
+      <a id="download-btn" class="btn" href="#" download style="display:none;">Download .ics</a>
+    </div>
+  </div>
+
+  <div class="grid-3">
+    <div class="form-row">
+      <label for="ics-dest">Destination</label>
+      <select id="ics-dest" onchange="loadIcs()">
+        {% for d in config.destinations %}
+        <option value="{{ d.id }}" {{ 'selected' if selected_destination == d.id else '' }}>{{ d.label or d.name }} ({{ d.id }})</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="form-row">
+      <label for="ics-mode">Source Data</label>
+      <select id="ics-mode" onchange="loadIcs()">
+        <option value="live" selected>Live Preview (fetch sources now, dry-run)</option>
+        <option value="synced">Currently Synced State (from SQLite)</option>
+      </select>
+    </div>
+    <div class="form-row">
+      <label for="ics-search">Search Events</label>
+      <input type="text" id="ics-search" oninput="renderEvents()" placeholder="Filter by title, location, source..." />
+    </div>
+  </div>
+</div>
+
+<div id="ics-status" class="alert" style="display:none;"></div>
+
+<div id="ics-content" style="display:none;">
+  <div class="tabs">
+    <button id="tab-parsed" class="tab-btn active" onclick="switchTab('parsed')">Parsed Events</button>
+    <button id="tab-raw" class="tab-btn" onclick="switchTab('raw')">Raw .ics File</button>
+  </div>
+  <div id="view-parsed"></div>
+  <div id="view-raw" style="display:none;">
+    <div class="card">
+      <div class="card-header">
+        <h3 id="raw-title">Raw ICS</h3>
+        <button class="btn btn-sm" onclick="copyRaw()">Copy Raw ICS</button>
+      </div>
+      <pre id="raw-ics-pre" class="ics-raw"></pre>
+    </div>
+  </div>
+</div>
+
+{% endblock %}
+{% block scripts %}
+<script>
+let currentIcs = null;
+
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+function switchTab(which) {
+  document.getElementById('tab-parsed').classList.toggle('active', which === 'parsed');
+  document.getElementById('tab-raw').classList.toggle('active', which === 'raw');
+  document.getElementById('view-parsed').style.display = which === 'parsed' ? 'block' : 'none';
+  document.getElementById('view-raw').style.display = which === 'raw' ? 'block' : 'none';
+}
+
+function fmtReminders(rems) {
+  if (!rems || !rems.length) return '<span class="muted">none</span>';
+  return rems.map(r => `${esc(r.method)} ${r.minutes}m`).join(', ');
+}
+
+async function loadIcs() {
+  const destSel = document.getElementById('ics-dest');
+  if (!destSel || !destSel.value) return;
+  const destId = destSel.value;
+  const live = document.getElementById('ics-mode').value === 'live';
+  const st = document.getElementById('ics-status');
+  st.style.display = 'block';
+  st.className = 'alert';
+  st.textContent = (live ? 'Generating live dry-run .ics for ' : 'Loading synced .ics for ') + destId + '...';
+
+  try {
+    const resp = await fetch(`/api/ics/${encodeURIComponent(destId)}?live=${live}`);
+    const data = await resp.json();
+    if (!resp.ok) throw new Error(data.detail || 'Failed to inspect ICS');
+    currentIcs = data;
+
+    st.className = data.valid_rfc5545 ? 'alert alert-ok' : 'alert alert-err';
+    st.innerHTML =
+      `<strong>${esc(data.destination_name)}</strong> (${esc(data.mode)}): ` +
+      `<strong>${data.event_count}</strong> VEVENT(s), ${(data.size_bytes / 1024).toFixed(1)} KB ` +
+      (data.date_min ? `&middot; ${data.date_min} to ${data.date_max} ` : '') +
+      (data.valid_rfc5545 ? '<span class="badge badge-ok">RFC-5545 valid</span>' : `<span class="badge badge-err">Parse error: ${esc(data.parse_error)}</span>`) +
+      (data.warnings && data.warnings.length ? '<div class="small" style="margin-top:0.35rem;">' + data.warnings.map(w => '⚠ ' + esc(w)).join('<br>') + '</div>' : '');
+
+    document.getElementById('ics-content').style.display = 'block';
+    document.getElementById('raw-title').textContent = `${data.destination_id}.ics (${data.size_bytes} bytes)`;
+    document.getElementById('raw-ics-pre').textContent = data.ics_text;
+
+    const blob = new Blob([data.ics_text], { type: 'text/calendar;charset=utf-8' });
+    const dl = document.getElementById('download-btn');
+    dl.href = URL.createObjectURL(blob);
+    dl.download = `${data.destination_id}.ics`;
+    dl.style.display = 'inline-flex';
+
+    renderEvents();
+  } catch (err) {
+    st.className = 'alert alert-err';
+    st.textContent = 'Error: ' + err.message;
+  }
+}
+
+function renderEvents() {
+  if (!currentIcs) return;
+  const q = document.getElementById('ics-search').value.trim().toLowerCase();
+  const list = currentIcs.events.filter(e => {
+    if (!q) return true;
+    return [e.summary, e.location, e.description, e.source_id, e.start, e.uid].join(' ').toLowerCase().includes(q);
+  });
+
+  if (!list.length) {
+    document.getElementById('view-parsed').innerHTML = '<div class="card muted small">No VEVENTs in this ICS file (try switching Source Data to "Live Preview" or running a sync).</div>';
+    return;
+  }
+
+  const rows = list.slice(0, 300).map(e => `
+    <tr>
+      <td class="mono small">
+        ${esc(e.start.slice(0, 16).replace('T', ' '))}
+        ${e.all_day ? '<div><span class="badge badge-muted">all-day</span></div>' : `<div class="muted">&rarr; ${esc(e.end.slice(0, 16).replace('T', ' '))}</div>`}
+      </td>
+      <td>
+        <strong>${esc(e.summary)}</strong>
+        ${e.description ? `<div class="small muted" style="white-space:pre-wrap; max-height:90px; overflow:auto;">${esc(e.description)}</div>` : ''}
+      </td>
+      <td class="small">${esc(e.location || '—')}</td>
+      <td class="small">${fmtReminders(e.reminders)}</td>
+      <td class="mono small muted">
+        <div>${esc(e.source_id || '—')}</div>
+        <div style="font-size:0.74rem;">${esc(e.uid)}</div>
+      </td>
+    </tr>
+  `).join('');
+
+  document.getElementById('view-parsed').innerHTML = `
+    <div class="card">
+      <div class="card-header"><h3>Parsed VEVENTs (${list.length}${list.length > 300 ? ', showing first 300' : ''})</h3></div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Start / End</th><th>Summary &amp; Description</th><th>Location</th><th>VALARM Reminders</th><th>Source / UID</th></tr></thead>
+          <tbody>${rows}</tbody>
+        </table>
+      </div>
+    </div>
+  `;
+}
+
+async function copyRaw() {
+  if (!currentIcs) return;
+  await navigator.clipboard.writeText(currentIcs.ics_text);
+  const st = document.getElementById('ics-status');
+  st.textContent = 'Copied raw ICS to clipboard!';
+}
+
+window.addEventListener('DOMContentLoaded', () => {
+  {% if config.destinations %}
+  loadIcs();
+  {% endif %}
+});
+</script>
+{% endblock %}

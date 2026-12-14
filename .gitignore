@@ -1,0 +1,31 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+
+# Local runtime config, state & secrets
+.env
+config.yaml
+config.yml
+*.bak
+data/
+*.db
+*.db-shm
+*.db-wal
+secrets/
+*service-account*.json
+*credentials*.json
+*client_secret*.json
+token.json
+
+# OS / Editor
+.DS_Store
+.vscode/
+.idea/

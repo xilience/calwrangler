@@ -1,0 +1,23 @@
+services:
+  calwrangler:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      # Switch to Dockerfile.browser if you use `type: html` sources with `use_browser: true`
+    container_name: calwrangler
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    env_file:
+      - .env
+    environment:
+      TZ: ${TZ:-America/New_York}
+      CALWRANGLER_CONFIG: /config/config.yaml
+      CALWRANGLER_DB: /data/calwrangler.db
+      GOOGLE_SERVICE_ACCOUNT_FILE: /secrets/google-service-account.json
+    volumes:
+      # Mount ./config.yaml read-write for Web UI editing, or append `:ro` for GitOps read-only mode
+      - ./config.yaml:/config/config.yaml
+      - ./data:/data
+      # Mount your Google Service Account JSON (if using service_account mode)
+      - ./secrets:/secrets:ro

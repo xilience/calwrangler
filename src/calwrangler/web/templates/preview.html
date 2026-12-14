@@ -1,0 +1,199 @@
+{% extends "base.html" %}
+{% block title %}Live Dry-Run Preview — CalWrangler{% endblock %}
+{% block content %}
+
+<div class="card">
+  <div class="card-header">
+    <h2>Live Feed Preview &amp; Filter Tester</h2>
+    <span class="small muted">Inspect raw vs. transformed events safely — never writes to your calendars.</span>
+  </div>
+
+  <div class="grid-2">
+    <div>
+      <div class="form-row">
+        <label for="url">Feed URL (ICS, webcal://, Google Calendar embed URL, or webpage with iframe)</label>
+        <input type="text" id="url" value="{{ selected_source.url if selected_source else '' }}" placeholder="https://... or webcal://..." />
+      </div>
+      <div class="grid-2">
+        <div class="form-row">
+          <label for="type">Adapter Type</label>
+          <select id="type">
+            {% set cur_type = selected_source.type if selected_source else 'ics' %}
+            <option value="ics" {{ 'selected' if cur_type == 'ics' else '' }}>ics (ICS / webcal)</option>
+            <option value="google_embed" {{ 'selected' if cur_type == 'google_embed' else '' }}>google_embed (Embed URL / iframe page)</option>
+            <option value="json" {{ 'selected' if cur_type == 'json' else '' }}>json (JSON API)</option>
+          </select>
+        </div>
+        <div class="form-row">
+          <label for="timezone">Fallback Timezone (IANA)</label>
+          <input type="text" id="timezone" value="{{ (selected_source.timezone if selected_source and selected_source.timezone else config.settings.default_timezone) }}" />
+        </div>
+      </div>
+      <div class="grid-2">
+        <div class="form-row">
+          <label for="prefix">Title Prefix</label>
+          <input type="text" id="prefix" value="{{ selected_source.transforms.prefix if selected_source else '' }}" placeholder="e.g. [BOE] or ⚽ " />
+        </div>
+        <div class="form-row">
+          <label for="uid_strategy">UID Strategy</label>
+          <select id="uid_strategy">
+            {% set cur_uid = selected_source.dedupe.uid_strategy if selected_source else 'auto' %}
+            <option value="auto" {{ 'selected' if cur_uid == 'auto' else '' }}>auto (detect volatile UIDs)</option>
+            <option value="fingerprint" {{ 'selected' if cur_uid == 'fingerprint' else '' }}>fingerprint</option>
+            <option value="native_uid" {{ 'selected' if cur_uid == 'native_uid' else '' }}>native_uid</option>
+          </select>
+        </div>
+      </div>
+    </div>
+
+    <div>
+      <div class="form-row">
+        <label for="exclude">Exclude Patterns (one per line, case-insensitive)</label>
+        <textarea id="exclude" rows="3" placeholder="Zone B&#10;Zone C">{% if selected_source %}{% for r in selected_source.filters.exclude %}{{ r.pattern }}&#10;{% endfor %}{% endif %}</textarea>
+      </div>
+      <div class="grid-2">
+        <div class="form-row">
+          <label for="replace_pattern">Find Text (optional)</label>
+          <input type="text" id="replace_pattern" placeholder="Text to strip or replace" />
+        </div>
+        <div class="form-row">
+          <label for="replace_with">Replace With</label>
+          <input type="text" id="replace_with" placeholder="Replacement" />
+        </div>
+      </div>
+      <div class="grid-2">
+        <div class="form-row">
+          <label for="past_days">Past Window (days)</label>
+          <input type="number" id="past_days" value="{{ selected_source.filters.past_days if selected_source and selected_source.filters.past_days is not none else 30 }}" />
+        </div>
+        <div class="form-row">
+          <label for="future_days">Future Window (days)</label>
+          <input type="number" id="future_days" value="{{ selected_source.filters.future_days if selected_source and selected_source.filters.future_days is not none else 365 }}" />
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="actions">
+    <button class="btn btn-primary" onclick="runPreview()">Run Live Preview</button>
+    <button class="btn" onclick="runDiscover()">Discover Feeds on Webpage</button>
+  </div>
+</div>
+
+<div id="preview-status" class="alert" style="display:none;"></div>
+<div id="preview-results"></div>
+
+{% endblock %}
+{% block scripts %}
+<script>
+async function runDiscover() {
+  const url = document.getElementById('url').value.trim();
+  const st = document.getElementById('preview-status');
+  if (!url) return;
+  st.style.display = 'block';
+  st.className = 'alert';
+  st.textContent = 'Scanning page for embedded calendars and ICS links...';
+  try {
+    const resp = await fetch('/api/discover', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url })
+    });
+    const data = await resp.json();
+    if (!resp.ok) throw new Error(data.detail || 'Discovery failed');
+    if (!data.feeds.length) {
+      st.className = 'alert alert-warn';
+      st.textContent = 'No Google Calendar iframes or ICS links found on that page.';
+      return;
+    }
+    st.className = 'alert alert-ok';
+    st.innerHTML = '<strong>Discovered ' + data.feeds.length + ' feed(s):</strong><br>' +
+      data.feeds.map(f => `<div class="mono small">${f.kind}: ${f.url}</div>`).join('');
+  } catch (err) {
+    st.className = 'alert alert-err';
+    st.textContent = 'Error: ' + err.message;
+  }
+}
+
+async function runPreview() {
+  const st = document.getElementById('preview-status');
+  const out = document.getElementById('preview-results');
+  st.style.display = 'block';
+  st.className = 'alert';
+  st.textContent = 'Fetching and transforming feed...';
+  out.innerHTML = '';
+
+  const payload = {
+    url: document.getElementById('url').value.trim(),
+    type: document.getElementById('type').value,
+    timezone: document.getElementById('timezone').value.trim() || null,
+    prefix: document.getElementById('prefix').value,
+    uid_strategy: document.getElementById('uid_strategy').value,
+    exclude_patterns: document.getElementById('exclude').value.split('\n').map(s => s.trim()).filter(Boolean),
+    replace_pattern: document.getElementById('replace_pattern').value,
+    replace_with: document.getElementById('replace_with').value,
+    past_days: document.getElementById('past_days').value ? parseInt(document.getElementById('past_days').value, 10) : null,
+    future_days: document.getElementById('future_days').value ? parseInt(document.getElementById('future_days').value, 10) : null,
+  };
+
+  try {
+    const resp = await fetch('/api/preview', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    const data = await resp.json();
+    if (!resp.ok) throw new Error(data.detail || 'Preview failed');
+
+    st.className = 'alert alert-ok';
+    let summary = `Fetched <strong>${data.fetched_count}</strong> event(s) in ${data.duration_ms}ms &rarr; <strong>${data.kept_count}</strong> kept, <strong>${data.filtered_count}</strong> filtered.`;
+    if (data.volatile_uid_detected) {
+      summary += ` <span class="badge badge-warn">Volatile UIDs detected (${data.prodid || 'unknown'}) — deterministic fingerprinting active</span>`;
+    }
+    if (data.warnings && data.warnings.length) {
+      summary += '<div class="small" style="margin-top:0.35rem;">' + data.warnings.map(w => `⚠ ${w}`).join('<br>') + '</div>';
+    }
+    st.innerHTML = summary;
+
+    const rows = data.items.slice(0, 150).map(item => `
+      <tr>
+        <td>${item.status === 'kept' ? '<span class="badge badge-ok">kept</span>' : '<span class="badge badge-muted">skipped</span>'}</td>
+        <td class="mono small">${item.start_iso.slice(0, 16).replace('T', ' ')}</td>
+        <td>
+          <div><strong>${escapeHtml(item.transformed_summary)}</strong></div>
+          ${item.raw_summary !== item.transformed_summary ? `<div class="small muted">Raw: ${escapeHtml(item.raw_summary)}</div>` : ''}
+          ${item.filter_reason ? `<div class="small" style="color:#fcd34d;">${escapeHtml(item.filter_reason)}</div>` : ''}
+        </td>
+        <td class="small muted">${escapeHtml(item.location || '')}</td>
+        <td class="mono small muted">${escapeHtml(item.stable_key || '—')}</td>
+      </tr>
+    `).join('');
+
+    out.innerHTML = `
+      <div class="card">
+        <div class="card-header">
+          <h3>Preview Results (showing up to 150 of ${data.items.length})</h3>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Status</th><th>Start</th><th>Title (Before &rarr; After)</th><th>Location</th><th>Stable Key</th></tr></thead>
+            <tbody>${rows}</tbody>
+          </table>
+        </div>
+      </div>
+    `;
+  } catch (err) {
+    st.className = 'alert alert-err';
+    st.textContent = 'Error: ' + err.message;
+  }
+}
+
+function escapeHtml(str) {
+  return String(str).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+{% if selected_source %}
+window.addEventListener('DOMContentLoaded', () => runPreview());
+{% endif %}
+</script>
+{% endblock %}

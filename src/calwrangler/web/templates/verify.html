@@ -1,0 +1,242 @@
+{% extends "base.html" %}
+{% block title %}Verify Source → Destination Diffs — CalWrangler{% endblock %}
+{% block content %}
+
+<div class="card">
+  <div class="card-header">
+    <div>
+      <h2>Verify: Source &rarr; Destination Comparison</h2>
+      <div class="small muted">
+        Identical fields appear in plain text (no color). Changed titles, repaired times, notes, reminders, and colors highlight inline:
+        <span class="diff-del">removed/old</span> <span class="diff-ins">added/new</span>.
+      </div>
+    </div>
+    <div class="actions">
+      <button class="btn btn-primary" onclick="runVerify()">Run Live Verify</button>
+    </div>
+  </div>
+
+  <div class="grid-3">
+    <div class="form-row">
+      <label for="dest-filter">Destination</label>
+      <select id="dest-filter">
+        <option value="">All Destinations</option>
+        {% for d in config.destinations %}
+        <option value="{{ d.id }}" {{ 'selected' if selected_destination == d.id else '' }}>{{ d.label or d.name }} ({{ d.id }})</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="form-row">
+      <label for="source-filter">Source</label>
+      <select id="source-filter">
+        <option value="">All Enabled Sources</option>
+        {% for s in config.sources %}
+        <option value="{{ s.id }}" {{ 'selected' if selected_source == s.id else '' }}>{{ s.name }} ({{ s.id }})</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="form-row">
+      <label for="mode-filter">Display Filter</label>
+      <select id="mode-filter" onchange="renderRows()">
+        <option value="all">All Events (kept + filtered + removed)</option>
+        <option value="diffs">Only Events with Differences</option>
+        <option value="identical">Only Identical Events</option>
+        <option value="filtered">Only Filtered-Out Events</option>
+      </select>
+    </div>
+  </div>
+
+  <div class="form-row" style="margin-bottom:0;">
+    <label for="search-box">Quick Search (title, location, notes, reminder, source)</label>
+    <input type="text" id="search-box" oninput="renderRows()" placeholder="Filter visible rows..." />
+  </div>
+</div>
+
+<div id="verify-status" class="alert" style="display:none;"></div>
+<div id="verify-sources"></div>
+<div id="verify-table"></div>
+
+{% endblock %}
+{% block scripts %}
+<script>
+let lastVerifyData = null;
+
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+function renderField(fc, emptyPlaceholder = '—') {
+  if (!fc) return `<span class="muted">${emptyPlaceholder}</span>`;
+  if (!fc.changed) {
+    if (!fc.dest_value) return `<span class="muted">${emptyPlaceholder}</span>`;
+    return `<span class="diff-plain">${esc(fc.dest_value)}</span>`;
+  }
+  return fc.segments.map(seg => {
+    if (seg.op === 'delete') return `<span class="diff-del">${esc(seg.text)}</span>`;
+    if (seg.op === 'insert') return `<span class="diff-ins">${esc(seg.text)}</span>`;
+    return `<span class="diff-plain">${esc(seg.text)}</span>`;
+  }).join('');
+}
+
+function renderSyncBadge(status) {
+  if (status === 'identical') return '<span class="small muted">identical</span>';
+  if (status === 'new') return '<span class="badge badge-ok">+ new</span>';
+  if (status === 'modified') return '<span class="badge badge-warn">~ modified</span>';
+  if (status === 'removed') return '<span class="badge badge-err">- removed</span>';
+  return '<span class="badge badge-muted">filtered</span>';
+}
+
+async function runVerify() {
+  const st = document.getElementById('verify-status');
+  const destId = document.getElementById('dest-filter').value;
+  const srcId = document.getElementById('source-filter').value;
+  st.style.display = 'block';
+  st.className = 'alert';
+  st.textContent = 'Fetching live feeds and comparing Source -> Destination...';
+
+  try {
+    const body = {};
+    if (destId) body.destination_ids = [destId];
+    if (srcId) body.source_ids = [srcId];
+    const resp = await fetch('/api/verify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    });
+    const data = await resp.json();
+    if (!resp.ok) throw new Error(data.detail || 'Verify failed');
+    lastVerifyData = data;
+
+    const t = data.totals;
+    st.className = 'alert alert-ok';
+    st.innerHTML = `Verified <strong>${t.events}</strong> event(s): ` +
+      `<strong>${t.kept}</strong> kept (<strong>${t.with_transform_diffs}</strong> with transform diffs, <strong>${t.identical_transform}</strong> unchanged), ` +
+      `<strong>${t.filtered}</strong> filtered, <strong>${t.removed}</strong> pending removal.`;
+
+    renderSources(data.sources);
+    renderRows();
+  } catch (err) {
+    st.className = 'alert alert-err';
+    st.textContent = 'Error: ' + err.message;
+  }
+}
+
+function renderSources(sources) {
+  const el = document.getElementById('verify-sources');
+  if (!sources || !sources.length) {
+    el.innerHTML = '';
+    return;
+  }
+  const cards = sources.map(s => `
+    <div class="card" style="margin-bottom:0; background: var(--panel-alt);">
+      <div class="card-header" style="margin-bottom:0.3rem;">
+        <strong>${esc(s.source_name)}</strong>
+        <span class="badge badge-accent">&rarr; ${esc(s.destination_label)}</span>
+      </div>
+      <div class="small muted mono">${esc(s.source_id)} &middot; ${s.duration_ms}ms</div>
+      ${s.error
+        ? `<div class="small" style="color:#fca5a5; margin-top:0.35rem;">Error: ${esc(s.error)}</div>`
+        : `<div class="small" style="margin-top:0.35rem;">
+            Kept <strong>${s.kept}/${s.fetched}</strong> &middot;
+            Diffs: <strong>${s.with_transform_diffs}</strong> &middot;
+            Sync: +${s.sync_new} ~${s.sync_modified} -${s.sync_removed} (=${s.sync_identical})
+            ${s.volatile_uid_detected ? ' <span class="badge badge-warn">volatile UID</span>' : ''}
+          </div>`
+      }
+      ${s.warnings && s.warnings.length ? `<div class="small muted" style="margin-top:0.25rem;">${s.warnings.map(w => '⚠ ' + esc(w)).join('<br>')}</div>` : ''}
+    </div>
+  `).join('');
+  el.innerHTML = `<div class="card"><h3>Per-Source Summary</h3><div class="grid-3" style="margin-top:0.75rem;">${cards}</div></div>`;
+}
+
+function renderRows() {
+  const container = document.getElementById('verify-table');
+  if (!lastVerifyData) return;
+
+  const mode = document.getElementById('mode-filter').value;
+  const q = document.getElementById('search-box').value.trim().toLowerCase();
+
+  const filtered = lastVerifyData.rows.filter(r => {
+    if (mode === 'diffs' && !r.has_transform_diffs && r.sync_status === 'identical') return false;
+    if (mode === 'identical' && (r.has_transform_diffs || r.status !== 'kept')) return false;
+    if (mode === 'filtered' && r.status !== 'filtered') return false;
+    if (q) {
+      const hay = [
+        r.destination_label, r.source_id, r.source_name, r.start_iso,
+        r.summary?.source_value, r.summary?.dest_value,
+        r.location?.dest_value, r.description?.dest_value,
+        r.reminders?.dest_value, r.filter_reason
+      ].join(' ').toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  if (!filtered.length) {
+    container.innerHTML = '<div class="card muted small">No events match the current filter.</div>';
+    return;
+  }
+
+  const rowsHtml = filtered.slice(0, 300).map(r => {
+    const descHtml = r.description && (r.description.dest_value || r.description.changed)
+      ? `<div class="small" style="margin-top:0.25rem; white-space:pre-wrap; max-height:110px; overflow:auto;">${renderField(r.description, '')}</div>`
+      : '';
+    const metaHtml = r.meta && (r.meta.dest_value || r.meta.changed)
+      ? `<div class="small mono" style="margin-top:0.2rem;">${renderField(r.meta, '')}</div>`
+      : '';
+    const filterHtml = r.filter_reason
+      ? `<div class="small" style="color:#fcd34d;">${esc(r.filter_reason)}</div>`
+      : '';
+    return `
+      <tr>
+        <td>
+          <div><strong>${esc(r.destination_label)}</strong></div>
+          <div class="mono small muted">${esc(r.source_id)}</div>
+        </td>
+        <td>${renderSyncBadge(r.sync_status)}</td>
+        <td>
+          <div>${renderField(r.summary)}</div>
+          ${filterHtml}
+          ${metaHtml}
+        </td>
+        <td class="mono small">${r.time_field ? renderField(r.time_field) : esc(r.start_iso)}</td>
+        <td class="small">${renderField(r.location)}</td>
+        <td class="small">
+          <div>${renderField(r.reminders)}</div>
+          ${descHtml}
+        </td>
+      </tr>
+    `;
+  }).join('');
+
+  container.innerHTML = `
+    <div class="card">
+      <div class="card-header">
+        <h3>Events (${filtered.length}${filtered.length > 300 ? ', showing first 300' : ''})</h3>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Destination / Source</th>
+              <th>Sync State</th>
+              <th>Title (Source &rarr; Dest)</th>
+              <th>Time</th>
+              <th>Location</th>
+              <th>Reminders &amp; Notes</th>
+            </tr>
+          </thead>
+          <tbody>${rowsHtml}</tbody>
+        </table>
+      </div>
+    </div>
+  `;
+}
+
+window.addEventListener('DOMContentLoaded', () => {
+  {% if config.sources %}
+  runVerify();
+  {% endif %}
+});
+</script>
+{% endblock %}

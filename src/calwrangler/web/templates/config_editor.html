@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+{% block title %}Config YAML — CalWrangler{% endblock %}
+{% block content %}
+
+<div class="card">
+  <div class="card-header">
+    <div>
+      <h2>Configuration (<span class="mono">{{ config_path }}</span>)</h2>
+      <div class="small muted">
+        YAML is the single source of truth. Comments are preserved and timestamped <code>.bak</code> backups are created on every save.
+      </div>
+    </div>
+    <div class="actions">
+      {% if read_only %}
+        <span class="badge badge-warn">Read-Only Mode</span>
+      {% else %}
+        <button class="btn" onclick="validateConfig()">Validate YAML</button>
+        <button class="btn btn-primary" onclick="saveConfig()">Save &amp; Apply</button>
+      {% endif %}
+    </div>
+  </div>
+
+  <div id="cfg-status" class="alert" style="display:none;"></div>
+
+  <textarea id="yaml-editor" class="yaml-editor" {{ 'readonly' if read_only else '' }}>{{ raw_yaml }}</textarea>
+</div>
+
+{% endblock %}
+{% block scripts %}
+<script>
+async function validateConfig() {
+  const st = document.getElementById('cfg-status');
+  const yaml_text = document.getElementById('yaml-editor').value;
+  st.style.display = 'block';
+  st.className = 'alert';
+  st.textContent = 'Validating...';
+  const resp = await fetch('/api/config/validate', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ yaml_text })
+  });
+  const data = await resp.json();
+  if (resp.ok && data.valid) {
+    st.className = 'alert alert-ok';
+    st.textContent = `Valid YAML! ${data.destinations} destination(s), ${data.sources} source(s).`;
+  } else {
+    st.className = 'alert alert-err';
+    st.textContent = 'Validation error: ' + (data.error || data.detail);
+  }
+}
+
+async function saveConfig() {
+  const st = document.getElementById('cfg-status');
+  const yaml_text = document.getElementById('yaml-editor').value;
+  st.style.display = 'block';
+  st.className = 'alert';
+  st.textContent = 'Validating and saving...';
+  const resp = await fetch('/api/config', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ yaml_text })
+  });
+  const data = await resp.json();
+  if (resp.ok) {
+    st.className = 'alert alert-ok';
+    st.textContent = `Saved! Active schedule: every ${data.sync_interval_minutes}m (${data.destinations} destination(s), ${data.sources} source(s)).`;
+  } else {
+    st.className = 'alert alert-err';
+    st.textContent = 'Save failed: ' + (data.detail || data.error);
+  }
+}
+</script>
+{% endblock %}

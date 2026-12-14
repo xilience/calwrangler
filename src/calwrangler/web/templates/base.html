@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>{% block title %}CalWrangler{% endblock %}</title>
+  <link rel="stylesheet" href="/static/app.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span>CalWrangler</span>
+      <span class="ver">v{{ version }}</span>
+    </div>
+    <nav class="nav">
+      <a href="/" class="{{ 'active' if active_page == 'dashboard' else '' }}">Dashboard</a>
+      <a href="/verify" class="{{ 'active' if active_page == 'verify' else '' }}">Verify Diffs</a>
+      <a href="/ics" class="{{ 'active' if active_page == 'ics' else '' }}">ICS Inspector</a>
+      <a href="/preview" class="{{ 'active' if active_page == 'preview' else '' }}">Live Preview</a>
+      <a href="/config" class="{{ 'active' if active_page == 'config' else '' }}">Config YAML</a>
+      <a href="/history" class="{{ 'active' if active_page == 'history' else '' }}">Sync History</a>
+    </nav>
+  </header>
+  <main class="container">
+    {% block content %}{% endblock %}
+  </main>
+  {% block scripts %}{% endblock %}
+</body>
+</html>

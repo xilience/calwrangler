@@ -1,0 +1,26 @@
+# Optional Chromium/Playwright variant for scraping JavaScript-rendered web calendars
+FROM mcr.microsoft.com/playwright/python:v1.49.0-noble
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    CALWRANGLER_CONFIG=/config/config.yaml \
+    CALWRANGLER_DB=/data/calwrangler.db \
+    CALWRANGLER_HOST=0.0.0.0 \
+    CALWRANGLER_PORT=8080
+
+WORKDIR /app
+
+RUN mkdir -p /config /data /secrets
+
+COPY pyproject.toml README.md LICENSE config.example.yaml ./
+COPY src ./src
+
+RUN pip install --no-cache-dir ".[browser]"
+
+EXPOSE 8080
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+    CMD python3 -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=4)" || exit 1
+
+ENTRYPOINT ["calwrangler"]
+CMD ["serve"]

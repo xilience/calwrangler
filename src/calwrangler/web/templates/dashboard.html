@@ -1,0 +1,205 @@
+{% extends "base.html" %}
+{% block title %}Dashboard — CalWrangler{% endblock %}
+{% block content %}
+
+{% if config_error %}
+<div class="alert alert-err">
+  <strong>Configuration Error:</strong> {{ config_error }}
+  — <a href="/config">Fix in Config Editor</a>
+</div>
+{% endif %}
+
+<div id="sync-banner" class="alert" style="display:none;"></div>
+
+<div class="card">
+  <div class="card-header">
+    <div>
+      <h2>Destinations ({{ config.destinations | length }})</h2>
+      <div class="small muted">
+        Sync interval: every {{ config.settings.sync_interval_minutes }}m
+        &middot; Default TZ: <span class="mono">{{ config.settings.default_timezone }}</span>
+        &middot; Auth: <span class="mono">{{ config.settings.google_auth.mode }}</span>
+        {% if config.settings.google_auth.mode == 'oauth' %}
+          {% if oauth_connected %}
+            <span class="badge badge-ok">OAuth Connected</span>
+          {% else %}
+            <a href="/auth/google/start" class="badge badge-warn">Connect Google Account</a>
+          {% endif %}
+        {% endif %}
+      </div>
+    </div>
+    <div class="actions">
+      <button class="btn" onclick="triggerSync(true)">Dry Run All</button>
+      <button class="btn btn-primary" onclick="triggerSync(false)">Sync All Now</button>
+    </div>
+  </div>
+
+  {% if config.destinations %}
+  <div class="grid-3">
+    {% for dest in config.destinations %}
+    <div class="card" style="margin-bottom:0; background: var(--panel-alt);">
+      <div class="card-header" style="margin-bottom:0.4rem;">
+        <strong>{{ dest.name }}</strong>
+        <span class="badge badge-accent">{{ dest.type }}</span>
+      </div>
+      <div class="small muted mono">id: {{ dest.id }}</div>
+      <div class="small" style="margin:0.4rem 0;">
+        <strong>{{ dest_counts.get(dest.id, 0) }}</strong> tracked event(s)
+      </div>
+      {% if dest.publish_ics %}
+      <div class="small" style="margin-bottom:0.5rem;">
+        Clean ICS: <a class="mono" href="/feeds/{{ dest.id }}.ics{% if dest.ics_feed_token %}?token={{ dest.ics_feed_token }}{% endif %}">/feeds/{{ dest.id }}.ics</a>
+      </div>
+      {% endif %}
+      <div class="actions">
+        <a class="btn btn-sm" href="/verify?destination_id={{ dest.id }}">Verify Diffs</a>
+        <a class="btn btn-sm" href="/ics?destination_id={{ dest.id }}">Inspect ICS</a>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}
+  <div class="muted small">No destinations configured yet. Open <a href="/config">Config YAML</a> or copy <code>config.example.yaml</code> to get started.</div>
+  {% endif %}
+</div>
+
+<div class="card">
+  <div class="card-header">
+    <h2>Sources ({{ config.sources | length }})</h2>
+    <a href="/preview" class="btn btn-sm">+ Test New Feed URL</a>
+  </div>
+  {% if config.sources %}
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Source</th>
+          <th>Destination</th>
+          <th>Type</th>
+          <th>Status</th>
+          <th>Events</th>
+          <th>Last Sync</th>
+          <th>Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for src in config.sources %}
+        {% set st = source_statuses.get(src.id) %}
+        <tr>
+          <td>
+            <strong>{{ src.name }}</strong>
+            {% if not src.enabled %}<span class="badge badge-muted">paused</span>{% endif %}
+            {% if st and st.volatile_uid %}<span class="badge badge-warn" title="Random UIDs detected; using deterministic content fingerprinting">volatile UID</span>{% endif %}
+            <div class="mono small muted">{{ src.id }}</div>
+          </td>
+          <td><span class="mono">{{ src.destination }}</span></td>
+          <td><span class="badge badge-muted">{{ src.type }}</span></td>
+          <td>
+            {% if not st %}
+              <span class="badge badge-muted">never</span>
+            {% elif st.last_status == 'ok' %}
+              <span class="badge badge-ok">ok ({{ st.last_duration_ms }}ms)</span>
+            {% else %}
+              <span class="badge badge-err" title="{{ st.last_error }}">error</span>
+              <div class="small" style="color:#fca5a5;">{{ st.last_error[:90] }}</div>
+            {% endif %}
+          </td>
+          <td>
+            {% if st %}
+              {{ st.last_kept }} / {{ st.last_fetched }}
+            {% else %}
+              —
+            {% endif %}
+          </td>
+          <td class="mono small muted">{{ st.last_sync_at[:19].replace('T', ' ') if st and st.last_sync_at else '—' }}</td>
+          <td>
+            <div class="actions">
+              <a class="btn btn-sm" href="/preview?source_id={{ src.id }}">Preview</a>
+              <button class="btn btn-sm" onclick="triggerSync(false, '{{ src.id }}')">Sync</button>
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="muted small">No calendar sources defined yet.</div>
+  {% endif %}
+</div>
+
+<div class="card">
+  <div class="card-header">
+    <h2>Recent Changes</h2>
+    <a href="/history" class="btn btn-sm">Full History &rarr;</a>
+  </div>
+  {% if recent_changes %}
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Change</th>
+          <th>Destination / Source</th>
+          <th>When</th>
+          <th>Event</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for ch in recent_changes %}
+        <tr>
+          <td>
+            {% if ch.change_type == 'added' %}<span class="badge badge-ok">+ added</span>
+            {% elif ch.change_type == 'modified' %}<span class="badge badge-warn">~ updated</span>
+            {% else %}<span class="badge badge-err">- removed</span>{% endif %}
+            {% if ch.dry_run %}<span class="badge badge-muted">dry</span>{% endif %}
+          </td>
+          <td class="mono small">{{ ch.destination_id }} / {{ ch.source_id }}</td>
+          <td class="mono small">{{ ch.start_iso[:16].replace('T', ' ') }}</td>
+          <td>
+            <strong>{{ ch.summary }}</strong>
+            {% if ch.field_diffs %}
+              <div class="small muted">
+                {% for field, d in ch.field_diffs.items() %}
+                  <div><span class="mono">{{ field }}</span>: <span class="diff-old">{{ d.old }}</span> &rarr; <span class="diff-new">{{ d.new }}</span></div>
+                {% endfor %}
+              </div>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="muted small">No event changes recorded yet.</div>
+  {% endif %}
+</div>
+
+{% endblock %}
+{% block scripts %}
+<script>
+async function triggerSync(dryRun, sourceId) {
+  const banner = document.getElementById('sync-banner');
+  banner.style.display = 'block';
+  banner.className = 'alert';
+  banner.textContent = (dryRun ? 'Running dry-run sync' : 'Running sync') + (sourceId ? ' for ' + sourceId : '') + '...';
+  try {
+    const body = { dry_run: dryRun, notify: !dryRun };
+    if (sourceId) body.source_ids = [sourceId];
+    const resp = await fetch('/api/sync', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    });
+    const data = await resp.json();
+    if (!resp.ok) throw new Error(data.detail || 'Sync failed');
+    banner.className = data.errors && data.errors.length ? 'alert alert-warn' : 'alert alert-ok';
+    banner.textContent = `${dryRun ? '[DRY RUN] ' : ''}Sync ${data.status}: +${data.added} added, ~${data.modified} updated, -${data.removed} removed` + (data.errors.length ? ` (${data.errors.length} error(s))` : '');
+    setTimeout(() => window.location.reload(), 900);
+  } catch (err) {
+    banner.className = 'alert alert-err';
+    banner.textContent = 'Error: ' + err.message;
+  }
+}
+</script>
+{% endblock %}

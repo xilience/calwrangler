@@ -1,0 +1,181 @@
+# =============================================================================
+# CalWrangler Configuration Example
+# Copy to `config.yaml` and customize for your calendars.
+# Supports ${ENV_VAR} and ${ENV_VAR:-default} substitution for secrets.
+# =============================================================================
+
+version: 1
+
+settings:
+  # Fallback IANA timezone for feeds with floating/missing timezones
+  default_timezone: America/New_York
+
+  # How often the built-in scheduler syncs (in minutes)
+  sync_interval_minutes: 30
+
+  # Number of source feeds fetched concurrently
+  concurrency: 4
+
+  # Global safety switch: set true to compute diffs without writing to targets
+  dry_run: false
+
+  # Set true if managing config.yaml via Git/Ansible and you want the Web UI read-only
+  read_only_config: false
+
+  # SQLite runtime state path (stores event mappings, sync history, and OAuth tokens)
+  database_path: ./data/calwrangler.db
+
+  # Default Google Calendar authentication (can also be overridden per destination)
+  google_auth:
+    # "service_account" (recommended for secondary/shared calendars) OR "oauth" (Web UI login)
+    mode: service_account
+    service_account_file: ${GOOGLE_SERVICE_ACCOUNT_FILE:-./secrets/google-service-account.json}
+    # Only needed when mode: oauth
+    # oauth_client_id: ${GOOGLE_OAUTH_CLIENT_ID}
+    # oauth_client_secret: ${GOOGLE_OAUTH_CLIENT_SECRET}
+    # oauth_redirect_uri: ${GOOGLE_OAUTH_REDIRECT_URI:-http://localhost:8080/auth/google/callback}
+
+# -----------------------------------------------------------------------------
+# Main Destination Defaults — Inherited by all destinations unless overridden
+# -----------------------------------------------------------------------------
+destination_defaults:
+  type: google_calendar        # Change to "ics_only" to test without Google credentials!
+  publish_ics: true            # Expose clean merged .ics feeds at /feeds/<id>.ics
+  timezone: America/New_York
+  # Optional event-level defaults inherited by every destination & source:
+  defaults:
+    reminders:
+      - method: popup
+        minutes: 30
+
+# -----------------------------------------------------------------------------
+# Change Digest Notifications (Powered by Apprise — 100+ services supported!)
+# Full URL syntax: https://github.com/caronc/apprise/wiki
+# -----------------------------------------------------------------------------
+notifications:
+  enabled: true
+  on_changes_only: true      # Only notify when events are added, updated, or removed
+  on_error: true             # Always notify if a source fails to fetch/sync
+  title_prefix: CalWrangler
+  max_items_per_section: 25
+  urls:
+    # Reference secrets from .env so config.yaml stays safe to share/commit:
+    - ${NOTIFY_APPRISE_URL:-}
+    # Examples:
+    # - pover://user_key@app_token
+    # - mailto://user:app_password@gmail.com
+    # - apprise://apprise-host:8000/calendar_tag
+    # - discord://webhook_id/webhook_token
+    # - ntfy://ntfy.sh/my-family-calendars
+
+# -----------------------------------------------------------------------------
+# Destinations — The clean "category" calendars your family subscribes to.
+# Sources can reference a destination by its `id` OR its `label`!
+# -----------------------------------------------------------------------------
+destinations:
+  - id: town
+    label: "Town & School"
+    calendar_id: your-town-calendar-id@group.calendar.google.com
+    # Inherits type, publish_ics, timezone from destination_defaults
+    # Per-destination defaults inherited by every source funneled into "Town & School":
+    defaults:
+      all_day_reminders:
+        - method: popup
+          minutes: 720         # 12 hours before (noon the day prior)
+
+  - id: sports
+    label: "Kids Sports"
+    calendar_id: your-sports-calendar-id@group.calendar.google.com
+    # ics_feed_token: optional-secret-token
+    defaults:
+      color_id: "10"           # Google Calendar Basil green
+      reminders:
+        - method: popup
+          minutes: 90
+        - method: popup
+          minutes: 30
+
+# -----------------------------------------------------------------------------
+# Sources — External calendars funneled into your destinations
+# -----------------------------------------------------------------------------
+sources:
+  # Example 1: School District ICS (matches destination by `label`!)
+  - id: school_district
+    name: School District Calendar
+    destination: "Town & School"   # Matches destination label (or use `town`)
+    enabled: true
+    type: ics
+    url: https://example.org/school-district/events.ics
+    timezone: America/New_York
+    filters:
+      past_days: 14            # Skip old events from previous years
+      future_days: 365
+      exclude:
+        - pattern: "Board Executive Session"
+        - pattern: "Staff Only"
+    transforms:
+      prefix: "[School] "
+      replace:
+        - pattern: "High School - "
+          replacement: "HS: "
+      append_notes: "Source: School District Calendar (auto-synced by CalWrangler)"
+      # Overrides the global 30m default reminder for timed school events:
+      reminders:
+        - method: popup
+          minutes: 60
+      # Inherits all_day_reminders (720m) from the "Town & School" destination!
+    dedupe:
+      uid_strategy: auto       # Automatically detects random UUIDv4 feeds (like icalendar-ruby)
+      remove_missing: true
+      remove_past_events: false
+
+  # Example 2: Youth Sports Team (inherits color_id & 90m/30m reminders from "Kids Sports"!)
+  - id: youth_soccer
+    name: Youth Soccer Club
+    destination: "Kids Sports"
+    enabled: true
+    type: ics
+    url: webcal://example.org/soccer/team.ics
+    timezone: America/New_York
+    filters:
+      past_days: 30
+      future_days: 180
+    transforms:
+      prefix: "Soccer: "
+      replace:
+        - pattern: "Youth Travel League - "
+          replacement: ""
+      append_notes: "Check field status 60 min before kickoff."
+    dedupe:
+      uid_strategy: auto
+      # Default strip_title_patterns already strips trailing scores like "(W 2-0)" or "(D 0-0)"
+      # so when scores are posted after a game, the event UPDATES in place instead of duplicating!
+
+  # Example 3: Town DPW Recycling — Filter ONLY your pickup zone!
+  - id: town_dpw
+    name: Town Recycling & Trash
+    destination: town
+    enabled: false             # Flip to true once you add your real URL
+    type: ics
+    url: https://example.org/town/dpw.ics
+    filters:
+      # Exclude zones that don't apply to your street
+      exclude:
+        - pattern: "Zone B"
+        - pattern: "Zone C"
+        - pattern: "Zone D"
+    transforms:
+      prefix: "[DPW] "
+      all_day_reminders:
+        - method: popup
+          minutes: 300         # Overrides Town default -> 7:00 PM the evening before
+
+  # Example 4: Public Google Calendar Embed URL (or a webpage containing a Google Calendar iframe!)
+  - id: community_events
+    name: Community Center (Google Embed)
+    destination: "Town & School"
+    enabled: false
+    type: google_embed
+    url: https://calendar.google.com/calendar/embed?src=en.usa%23holiday%40group.v.calendar.google.com&ctz=America%2FNew_York
+    transforms:
+      prefix: "[Community] "

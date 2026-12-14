@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% block title %}Sync History — CalWrangler{% endblock %}
+{% block content %}
+
+<div class="card">
+  <div class="card-header">
+    <h2>Sync Run History</h2>
+    <span class="small muted">Showing last {{ runs | length }} run(s)</span>
+  </div>
+
+  {% if runs %}
+    {% for r in runs %}
+    <div class="card" style="background: var(--panel-alt); margin-bottom:0.85rem;">
+      <div class="card-header" style="margin-bottom:0.4rem;">
+        <div>
+          <span class="mono"><strong>{{ r.run_id }}</strong></span>
+          <span class="small muted">&middot; {{ r.started_at[:19].replace('T', ' ') }} UTC</span>
+          {% if r.dry_run %}<span class="badge badge-muted">dry run</span>{% endif %}
+        </div>
+        <div class="actions">
+          {% if r.status == 'success' %}<span class="badge badge-ok">success</span>
+          {% elif r.status == 'partial' %}<span class="badge badge-warn">partial</span>
+          {% else %}<span class="badge badge-err">error</span>{% endif %}
+          <span class="badge badge-ok">+{{ r.added }}</span>
+          <span class="badge badge-warn">~{{ r.modified }}</span>
+          <span class="badge badge-err">-{{ r.removed }}</span>
+        </div>
+      </div>
+
+      {% if r.errors %}
+      <div class="alert alert-err small" style="margin:0.5rem 0;">
+        {% for e in r.errors %}<div>{{ e }}</div>{% endfor %}
+      </div>
+      {% endif %}
+
+      {% if r.changes %}
+      <div class="table-wrap" style="margin-top:0.4rem;">
+        <table>
+          <thead><tr><th>Type</th><th>Dest / Source</th><th>Start</th><th>Summary &amp; Diffs</th></tr></thead>
+          <tbody>
+            {% for ch in r.changes %}
+            <tr>
+              <td>
+                {% if ch.change_type == 'added' %}<span class="badge badge-ok">+</span>
+                {% elif ch.change_type == 'modified' %}<span class="badge badge-warn">~</span>
+                {% else %}<span class="badge badge-err">-</span>{% endif %}
+              </td>
+              <td class="mono small">{{ ch.destination_id }} / {{ ch.source_id }}</td>
+              <td class="mono small">{{ ch.start_iso[:16].replace('T', ' ') }}</td>
+              <td>
+                <strong>{{ ch.summary }}</strong>
+                {% if ch.field_diffs %}
+                  <div class="small muted">
+                    {% for f, d in ch.field_diffs.items() %}
+                    <div><span class="mono">{{ f }}</span>: <span class="diff-old">{{ d.old }}</span> &rarr; <span class="diff-new">{{ d.new }}</span></div>
+                    {% endfor %}
+                  </div>
+                {% endif %}
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <div class="small muted">No event changes in this run.</div>
+      {% endif %}
+    </div>
+    {% endfor %}
+  {% else %}
+  <div class="muted small">No sync runs recorded yet.</div>
+  {% endif %}
+</div>
+
+{% endblock %}
