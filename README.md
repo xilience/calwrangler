@@ -1,5 +1,9 @@
 # CalWrangler
 
+[![CI](https://github.com/xilience/calwrangler/actions/workflows/ci.yml/badge.svg)](https://github.com/xilience/calwrangler/actions/workflows/ci.yml)
+[![Docker](https://github.com/xilience/calwrangler/actions/workflows/docker.yml/badge.svg)](https://github.com/xilience/calwrangler/actions/workflows/docker.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 **Tame unruly external calendars into clean, categorized calendars you actually own.**
 
 CalWrangler pulls events from messy external calendar feeds (`.ics`, `webcal://`, Google Calendar embeds/iframes, JSON APIs, and web pages), repairs broken formatting, filters out noise, transforms titles/notes/reminders per source, deduplicates reliably even when upstream feeds regenerate random `UID`s, pushes fast delta-only updates to **Google Calendar** (and clean `/feeds/<name>.ics` endpoints), and sends change digests to **100+ notification platforms** via Apprise.
@@ -95,12 +99,12 @@ Existing options break down quickly in the real world:
 
 ## Quick Start: Docker Compose (Recommended)
 
-Run CalWrangler as a single lightweight container (`~120 MB` with zero external database required).
+Run CalWrangler as a single lightweight multi-arch container (`linux/amd64` & `linux/arm64`, `~120 MB`, zero external database required) using the prebuilt image from GitHub Container Registry (`ghcr.io/xilience/calwrangler:latest`).
 
 ### 1. Clone the repository and prepare files
 
 ```bash
-git clone https://github.com/<your-username>/calwrangler.git
+git clone https://github.com/xilience/calwrangler.git
 cd calwrangler
 
 cp .env.example .env
@@ -111,21 +115,22 @@ mkdir -p data secrets
 ### 2. Configure your calendars (or test in `ics_only` mode first)
 
 Edit `config.yaml`:
-- If you want to test immediately **without** setting up Google Calendar credentials yet, change `type: google_calendar` to `type: ics_only` on your destinations.
+- If you want to test immediately **without** setting up Google Calendar credentials yet, set `destination_defaults.type: ics_only`.
 - When ready for Google Calendar, place your Service Account JSON at `./secrets/google-service-account.json` (see [Google Calendar Setup Guide](docs/google-calendar-setup.md)).
 
 ### 3. Start CalWrangler
 
 ```bash
-docker compose up -d --build
+docker compose pull
+docker compose up -d
 ```
 
 Open **`http://localhost:8080`** in your browser:
-1. Open **Live Preview** to test any feed URL, filters, prefixes, and volatile-UID handling safely.
+1. Open **Verify Diffs** or **ICS Inspector** to check every transformed event, reminder, and generated `.ics` file safely before syncing.
 2. Click **Dry Run All** on the Dashboard to inspect what would be added without touching Google Calendar.
 3. Click **Sync All Now**—and let the built-in scheduler keep everything updated automatically.
 
-> **Need headless browser scraping (`use_browser: true`)?** Switch `dockerfile: Dockerfile` to `dockerfile: Dockerfile.browser` in `docker-compose.yml` to include Chromium/Playwright.
+> **Need headless browser scraping (`use_browser: true`)?** Change the image in `docker-compose.yml` to `ghcr.io/xilience/calwrangler:browser` (includes Playwright + Chromium).
 
 ---
 
@@ -134,7 +139,7 @@ Open **`http://localhost:8080`** in your browser:
 CalWrangler runs cleanly as a single standalone Python application (Python 3.11+) on Linux, macOS, or Windows—great for a Raspberry Pi, bare-metal server, or systemd service.
 
 ```bash
-git clone https://github.com/<your-username>/calwrangler.git
+git clone https://github.com/xilience/calwrangler.git
 cd calwrangler
 
 python3 -m venv .venv

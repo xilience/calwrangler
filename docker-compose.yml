@@ -1,9 +1,12 @@
 services:
   calwrangler:
-    build:
-      context: .
-      dockerfile: Dockerfile
-      # Switch to Dockerfile.browser if you use `type: html` sources with `use_browser: true`
+    # Prebuilt multi-arch image (linux/amd64 + linux/arm64) from GitHub Container Registry
+    image: ghcr.io/xilience/calwrangler:latest
+    # Switch to `ghcr.io/xilience/calwrangler:browser` if you use `type: html` with `use_browser: true`
+    # Or uncomment below to build locally from source instead of pulling:
+    # build:
+    #   context: .
+    #   dockerfile: Dockerfile
     container_name: calwrangler
     restart: unless-stopped
     ports:
