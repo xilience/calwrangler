@@ -11,6 +11,7 @@
       </div>
     </div>
     <div class="actions">
+      <button class="btn" onclick="testNotification()">Test Notification</button>
       {% if read_only %}
         <span class="badge badge-warn">Read-Only Mode</span>
       {% else %}
@@ -67,6 +68,34 @@ async function saveConfig() {
   } else {
     st.className = 'alert alert-err';
     st.textContent = 'Save failed: ' + (data.detail || data.error);
+  }
+}
+
+async function testNotification() {
+  const st = document.getElementById('cfg-status');
+  st.style.display = 'block';
+  st.className = 'alert';
+  st.textContent = 'Sending test notification to active saved config...';
+  try {
+    const resp = await fetch('/api/notifications/test', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({})
+    });
+    const data = await resp.json();
+    if (resp.ok && data.ok) {
+      const hasWarn = data.warnings && data.warnings.length > 0;
+      st.className = hasWarn ? 'alert alert-warn' : 'alert alert-ok';
+      const summary = (data.results || []).map(r => `${r.url}: ${r.warning || r.detail}`).join(' | ');
+      st.textContent = (hasWarn ? 'Test notification delivered with warning: ' : 'Test notification delivered! ') + summary;
+    } else {
+      st.className = 'alert alert-err';
+      const errs = (data.errors && data.errors.length) ? data.errors.join(' | ') : (data.detail || 'Notification test failed');
+      st.textContent = 'Notification test failed: ' + errs;
+    }
+  } catch (err) {
+    st.className = 'alert alert-err';
+    st.textContent = 'Notification test error: ' + err.message;
   }
 }
 </script>

@@ -17,6 +17,7 @@ from rich.text import Text
 
 from calwrangler import __version__
 from calwrangler.config import (
+    AppConfig,
     ConfigStore,
     DedupeConfig,
     FilterConfig,
@@ -25,6 +26,7 @@ from calwrangler.config import (
     TransformConfig,
 )
 from calwrangler.engine import SyncEngine
+from calwrangler.notifier import send_test_notification
 from calwrangler.resolvers import (
     discover_feeds_from_html,
     extract_google_embed_info,
@@ -39,6 +41,12 @@ app = typer.Typer(
     help="Tame unruly ICS, Google Calendar embed, JSON, and web calendars into clean categorized calendars.",
     no_args_is_help=True,
 )
+notify_app = typer.Typer(
+    name="notify",
+    help="Inspect and test Apprise change-digest notifications.",
+    no_args_is_help=True,
+)
+app.add_typer(notify_app, name="notify")
 console = Console()
 
 
@@ -167,6 +175,11 @@ def sync(
             "; ".join(notes) or f"{st.duration_ms}ms",
         )
     console.print(table)
+    for w in report.notification_warnings:
+        console.print(f"[yellow]Notification warning:[/yellow] {w}")
+    for err in report.errors:
+        if err.startswith("[notifications]"):
+            console.print(f"[red]{err}[/red]")
     if report.errors:
         raise typer.Exit(code=1)
 
@@ -466,3 +479,65 @@ def init(
             encoding="utf-8",
         )
     console.print(f"[green]Wrote starter configuration to {output}[/green]")
+
+
+@notify_app.command("test")
+def notify_test(
+    config: Path = typer.Option(
+        Path(os.environ.get("CALWRANGLER_CONFIG", "./config.yaml")),
+        "--config",
+        "-c",
+        help="Path to YAML configuration file.",
+    ),
+    url: list[str] | None = typer.Option(
+        None,
+        "--url",
+        "-u",
+        help="Optional Apprise URL(s) to test instead of notifications.urls from config.yaml.",
+    ),
+    message: str | None = typer.Option(
+        None,
+        "--message",
+        "-m",
+        help="Optional custom message body for the test notification.",
+    ),
+    verbose: bool = typer.Option(False, "--verbose", "-v"),
+) -> None:
+    """Send a test notification via Apprise and report per-target delivery results."""
+    _configure_logging(verbose)
+    if config.exists():
+        cfg = ConfigStore(config).load()
+    elif url:
+        cfg = AppConfig()
+    else:
+        console.print(
+            f"[bold red]Config file not found:[/bold red] {config} "
+            "(pass --url to test an ad-hoc Apprise URL)"
+        )
+        raise typer.Exit(code=1)
+
+    res = send_test_notification(cfg, urls=url or None, message=message)
+
+    if not res.results:
+        for err in res.errors:
+            console.print(f"[bold red]{err}[/bold red]")
+        raise typer.Exit(code=1)
+
+    table = Table(title="CalWrangler Notification Test")
+    table.add_column("Target (Redacted)")
+    table.add_column("Status")
+    table.add_column("Details")
+
+    for item in res.results:
+        if item.ok and item.used_v1_fallback:
+            status = Text("OK (v1 fallback)", style="yellow bold")
+        elif item.ok:
+            status = Text("OK", style="green bold")
+        else:
+            status = Text("FAILED", style="red bold")
+        detail = item.warning or item.detail
+        table.add_row(item.url_redacted, status, detail)
+
+    console.print(table)
+    if not res.ok:
+        raise typer.Exit(code=1)

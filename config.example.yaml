@@ -61,12 +61,16 @@ notifications:
   urls:
     # Reference secrets from .env so config.yaml stays safe to share/commit:
     - ${NOTIFY_APPRISE_URL:-}
-    # Examples:
+    # Direct service examples (no separate Apprise server needed):
     # - pover://user_key@app_token
     # - mailto://user:app_password@gmail.com
-    # - apprise://apprise-host:8000/calendar_tag
     # - discord://webhook_id/webhook_token
     # - ntfy://ntfy.sh/my-family-calendars
+    #
+    # Self-hosted Apprise API server (caronc/apprise):
+    #   <config_key> is the server's stateful key (e.g. /notify/<key>), NOT a tag.
+    #   Pass ?version=1 for Apprise API v1 servers and optional &tags=<tag> to filter routes.
+    # - apprise://apprise-host:8000/<config_key>?version=1&tags=calendar
 
 # -----------------------------------------------------------------------------
 # Destinations — The clean "category" calendars your family subscribes to.

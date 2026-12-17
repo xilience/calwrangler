@@ -184,6 +184,9 @@ class SyncRunReport:
     source_stats: list[SourceSyncStats] = field(default_factory=list)
     changes: list[EventChange] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
+    notification_attempted: bool = False
+    notification_ok: bool = True
+    notification_warnings: list[str] = field(default_factory=list)
 
     @property
     def total_added(self) -> int:

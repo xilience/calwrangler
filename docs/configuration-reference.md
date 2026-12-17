@@ -43,6 +43,8 @@ sources: [ ... ]
 | `max_items_per_section` | int | `25` | Truncate Added/Updated/Removed lists after N events |
 | `urls` | list[string] | `[]` | One or more [Apprise URLs](https://github.com/caronc/apprise/wiki) |
 
+> **Self-hosted Apprise API (`caronc/apprise`) syntax:** Use `apprise://<host>:<port>/<config_key>?version=1&tags=<tag>` (or `apprises://` for HTTPS). The path segment is the Apprise API **config key** (the `<key>` used with `/notify/<key>`), while `?tags=<tag>` filters routes inside that key. Include `version=1` for Apprise API v1 servers (CalWrangler also auto-falls back to `version=1` with a warning if omitted). Verify delivery anytime with `calwrangler notify test` or the Web UI **Test Notification** button.
+
 ---
 
 ## `destination_defaults`

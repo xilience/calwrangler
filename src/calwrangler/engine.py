@@ -22,7 +22,7 @@ from calwrangler.models import (
     SourceSyncStats,
     SyncRunReport,
 )
-from calwrangler.notifier import send_sync_notifications
+from calwrangler.notifier import deliver_sync_notifications
 from calwrangler.pipeline import run_pipeline
 from calwrangler.sources import get_source_adapter
 from calwrangler.state import StateStore, SyncedEventRecord
@@ -184,25 +184,37 @@ class SyncEngine:
                 )
 
         results = await asyncio.gather(*(_sync_one(s) for s in selected_sources))
+        source_error_count = 0
         for stats, changes in results:
             report.source_stats.append(stats)
             report.changes.extend(changes)
             if stats.error:
+                source_error_count += 1
                 report.errors.append(f"[{stats.source_id}] {stats.error}")
 
-        if report.errors:
-            report.status = "error" if len(report.errors) == len(selected_sources) else "partial"
+        if notify:
+            try:
+                delivery = await asyncio.to_thread(deliver_sync_notifications, report, config)
+                report.notification_attempted = delivery.attempted
+                report.notification_ok = delivery.ok
+                report.notification_warnings.extend(delivery.warnings)
+                for n_err in delivery.errors:
+                    report.errors.append(f"[notifications] {n_err}")
+            except Exception as exc:
+                logger.exception("Notification delivery failed: %s", exc)
+                report.notification_attempted = True
+                report.notification_ok = False
+                report.errors.append(f"[notifications] {exc}")
+
+        if source_error_count == len(selected_sources):
+            report.status = "error"
+        elif report.errors:
+            report.status = "partial"
         else:
             report.status = "success"
 
         report.finished_at = datetime.now(UTC).isoformat()
         self.state.record_sync_run(report, retention=config.settings.history_retention_runs)
-
-        if notify:
-            try:
-                send_sync_notifications(report, config)
-            except Exception as exc:
-                logger.exception("Notification delivery failed: %s", exc)
 
         return report
 

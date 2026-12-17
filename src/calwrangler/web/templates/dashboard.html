@@ -9,6 +9,16 @@
 </div>
 {% endif %}
 
+{% if recent_runs and recent_runs[0].errors %}
+<div class="alert alert-warn">
+  <strong>Last sync ({{ recent_runs[0].run_id }}) reported {{ recent_runs[0].errors | length }} error(s):</strong>
+  {% for e in recent_runs[0].errors[:3] %}
+    <div class="small mono" style="margin-top:0.2rem;">{{ e }}</div>
+  {% endfor %}
+  <div class="small" style="margin-top:0.3rem;"><a href="/history">View Sync History &rarr;</a></div>
+</div>
+{% endif %}
+
 <div id="sync-banner" class="alert" style="display:none;"></div>
 
 <div class="card">
@@ -19,6 +29,14 @@
         Sync interval: every {{ config.settings.sync_interval_minutes }}m
         &middot; Default TZ: <span class="mono">{{ config.settings.default_timezone }}</span>
         &middot; Auth: <span class="mono">{{ config.settings.google_auth.mode }}</span>
+        &middot; Notifications:
+        {% if config.notifications.enabled and notify_target_count > 0 %}
+          <span class="mono">{{ notify_target_count }} target(s)</span>
+        {% elif not config.notifications.enabled %}
+          <span class="muted">disabled</span>
+        {% else %}
+          <span class="muted">not configured</span>
+        {% endif %}
         {% if config.settings.google_auth.mode == 'oauth' %}
           {% if oauth_connected %}
             <span class="badge badge-ok">OAuth Connected</span>
@@ -29,6 +47,7 @@
       </div>
     </div>
     <div class="actions">
+      <button class="btn" onclick="testNotification()">Test Notification</button>
       <button class="btn" onclick="triggerSync(true)">Dry Run All</button>
       <button class="btn btn-primary" onclick="triggerSync(false)">Sync All Now</button>
     </div>
@@ -193,12 +212,44 @@ async function triggerSync(dryRun, sourceId) {
     });
     const data = await resp.json();
     if (!resp.ok) throw new Error(data.detail || 'Sync failed');
-    banner.className = data.errors && data.errors.length ? 'alert alert-warn' : 'alert alert-ok';
-    banner.textContent = `${dryRun ? '[DRY RUN] ' : ''}Sync ${data.status}: +${data.added} added, ~${data.modified} updated, -${data.removed} removed` + (data.errors.length ? ` (${data.errors.length} error(s))` : '');
-    setTimeout(() => window.location.reload(), 900);
+    banner.className = (data.errors && data.errors.length) || (data.notification_warnings && data.notification_warnings.length)
+      ? 'alert alert-warn' : 'alert alert-ok';
+    let msg = `${dryRun ? '[DRY RUN] ' : ''}Sync ${data.status}: +${data.added} added, ~${data.modified} updated, -${data.removed} removed`;
+    if (data.errors && data.errors.length) msg += ` — Errors: ${data.errors.join(' | ')}`;
+    if (data.notification_warnings && data.notification_warnings.length) msg += ` — Warnings: ${data.notification_warnings.join(' | ')}`;
+    banner.textContent = msg;
+    setTimeout(() => window.location.reload(), (data.errors && data.errors.length) ? 2500 : 900);
   } catch (err) {
     banner.className = 'alert alert-err';
     banner.textContent = 'Error: ' + err.message;
+  }
+}
+
+async function testNotification() {
+  const banner = document.getElementById('sync-banner');
+  banner.style.display = 'block';
+  banner.className = 'alert';
+  banner.textContent = 'Sending test notification...';
+  try {
+    const resp = await fetch('/api/notifications/test', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({})
+    });
+    const data = await resp.json();
+    if (resp.ok && data.ok) {
+      const hasWarn = data.warnings && data.warnings.length > 0;
+      banner.className = hasWarn ? 'alert alert-warn' : 'alert alert-ok';
+      const summary = (data.results || []).map(r => `${r.url}: ${r.warning || r.detail}`).join(' | ');
+      banner.textContent = (hasWarn ? 'Test notification delivered with warning: ' : 'Test notification delivered! ') + summary;
+    } else {
+      banner.className = 'alert alert-err';
+      const errs = (data.errors && data.errors.length) ? data.errors.join(' | ') : (data.detail || 'Notification test failed');
+      banner.textContent = 'Notification test failed: ' + errs;
+    }
+  } catch (err) {
+    banner.className = 'alert alert-err';
+    banner.textContent = 'Notification test error: ' + err.message;
   }
 }
 </script>

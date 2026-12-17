@@ -31,6 +31,7 @@ from calwrangler.config import (
     TransformConfig,
 )
 from calwrangler.engine import SyncEngine
+from calwrangler.notifier import send_test_notification
 from calwrangler.resolvers import (
     discover_feeds_from_html,
     extract_google_embed_info,
@@ -87,6 +88,11 @@ class VerifyRequest(BaseModel):
     include_disabled: bool = False
 
 
+class NotifyTestRequest(BaseModel):
+    urls: list[str] | None = None
+    message: str | None = None
+
+
 def create_app(
     config_path: str | Path | None = None,
     db_path: str | Path | None = None,
@@ -141,6 +147,9 @@ def create_app(
                 "modified": report.total_modified,
                 "removed": report.total_removed,
                 "errors": report.errors,
+                "notification_attempted": report.notification_attempted,
+                "notification_ok": report.notification_ok,
+                "notification_warnings": report.notification_warnings,
                 "sources": [asdict(s) for s in report.source_stats],
                 "changes": [c.to_dict() for c in report.changes],
             }
@@ -257,6 +266,11 @@ def create_app(
         recent_runs = state_store.get_recent_runs(limit=8)
         recent_changes = state_store.get_recent_changes(limit=25)
         oauth_connected = state_store.get_oauth_token("google_default") is not None
+        active_notify_urls = [
+            u.strip()
+            for u in cfg.notifications.urls
+            if u and u.strip() and not u.strip().startswith("${")
+        ]
 
         return templates.TemplateResponse(
             request=request,
@@ -273,6 +287,7 @@ def create_app(
                 "recent_changes": recent_changes,
                 "oauth_connected": oauth_connected,
                 "sync_in_progress": sync_lock.locked(),
+                "notify_target_count": len(active_notify_urls),
             },
         )
 
@@ -382,6 +397,23 @@ def create_app(
             notify=payload.notify,
         )
         return JSONResponse(result)
+
+    @app.post("/api/notifications/test")
+    async def api_test_notifications(payload: NotifyTestRequest | None = None) -> JSONResponse:
+        req = payload or NotifyTestRequest()
+        try:
+            cfg = config_store.load()
+        except Exception as exc:
+            if not req.urls:
+                raise HTTPException(status_code=400, detail=f"Failed to load config: {exc}") from exc
+            cfg = AppConfig()
+        delivery = await asyncio.to_thread(
+            send_test_notification,
+            cfg,
+            urls=req.urls,
+            message=req.message,
+        )
+        return JSONResponse(delivery.to_dict(), status_code=200 if delivery.ok else 400)
 
     @app.post("/api/preview")
     async def api_preview(payload: PreviewRequest) -> JSONResponse:

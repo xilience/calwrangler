@@ -179,7 +179,7 @@ Follow the complete step-by-step walkthrough (with exact Google Cloud Console na
 
 The Web UI (default `http://localhost:8080`) has six focused views:
 
-1. **Dashboard (`/`):** Shows all destinations (with tracked event counts, `/feeds/<id>.ics` links, and direct **Verify Diffs** / **Inspect ICS** buttons), per-source health badges (including a `volatile UID` badge when CalWrangler automatically catches random-UID feeds), one-click **Dry Run All** / **Sync All Now** / per-source **Sync**, and a live feed of recent changes.
+1. **Dashboard (`/`):** Shows all destinations (with tracked event counts, `/feeds/<id>.ics` links, and direct **Verify Diffs** / **Inspect ICS** buttons), per-source health badges (including a `volatile UID` badge when CalWrangler automatically catches random-UID feeds), one-click **Test Notification** / **Dry Run All** / **Sync All Now** / per-source **Sync**, last-sync error alerts (including notification delivery failures), and a live feed of recent changes.
 2. **Verify Diffs (`/verify`):** Side-by-side Source → Destination verifier across all your configured calendars. Fields that remain unchanged appear in **plain neutral text (no color)**; any title prefix/replacement, repaired timezone, appended note, reminder override, or color change is highlighted inline (`red strikethrough` → `green`), alongside each event's live sync delta (`identical`, `+ new`, `~ modified`, `- removed`, `filtered`).
 3. **ICS Inspector (`/ics`):** Inspect any destination's generated `.ics` file—either currently synced state or a live dry-run preview—with searchable parsed `VEVENT`s, `VALARM` reminders, RFC-5545 validation check, raw `.ics` source viewer, and one-click `.ics` download.
 4. **Live Preview (`/preview`):** Paste *any* ad-hoc ICS URL, `webcal://` link, Google Calendar embed URL, or webpage URL, tweak filters/transforms, and test Before → After output without editing `config.yaml`. Also includes a **Discover Feeds on Webpage** scanner.
@@ -214,13 +214,17 @@ calwrangler discover "https://example.org/community-calendar"
 
 # Validate config.yaml syntax and schema
 calwrangler validate --config config.yaml
+
+# Send a test notification (uses notifications.urls from config.yaml, or pass --url)
+calwrangler notify test --config config.yaml
+calwrangler notify test --url "apprise://apprise-host:8000/mykey?version=1&tags=calendar"
 ```
 
 ---
 
 ## Notifications (Email, Pushover, Discord, Apprise, etc.)
 
-CalWrangler embeds the **[Apprise](https://github.com/caronc/apprise/wiki)** library directly, giving you 100+ notification platforms out of the box with zero extra containers. Add any Apprise URL(s) under `notifications.urls` in `config.yaml` (using `${ENV_VAR}` placeholders to keep secrets out of YAML):
+CalWrangler embeds the **[Apprise](https://github.com/caronc/apprise/wiki)** library directly, giving you 100+ notification platforms out of the box with zero extra containers. Add one or more Apprise URLs under `notifications.urls` in `config.yaml` (using `${ENV_VAR}` placeholders to keep secrets out of YAML):
 
 ```yaml
 notifications:
@@ -228,10 +232,38 @@ notifications:
   on_changes_only: true
   on_error: true
   urls:
+    # Option A: Direct service URLs (no separate Apprise server needed)
     - ${NOTIFY_PUSHOVER_URL}        # pover://user_key@app_token
     - ${NOTIFY_EMAIL_URL}           # mailto://user:app_password@gmail.com
-    - ${NOTIFY_APPRISE_API_URL}     # apprise://my-apprise-server:8000/calendar
+    - ${NOTIFY_NTFY_URL}            # ntfy://ntfy.sh/my-family-calendars
+
+    # Option B: Existing self-hosted Apprise API server (caronc/apprise)
+    - ${NOTIFY_APPRISE_URL}         # apprise://apprise-host:8000/<config_key>?version=1&tags=<tag>
 ```
+
+### Connecting to a Self-Hosted Apprise API Server (`caronc/apprise`)
+
+If you already run a central [Apprise API](https://github.com/caronc/apprise-api) server, use `apprise://` (HTTP) or `apprises://` (HTTPS):
+
+```text
+apprise://<host>:<port>/<config_key>?version=1&tags=<tag>
+```
+
+- **`<config_key>` (URL path):** The **stateful configuration key** stored on your Apprise API server (the `<key>` in `/notify/<key>` or `/add/<key>`, e.g., `apprise`) — **not** a tag name.
+- **`tags=<tag>` (optional query param):** Filters which tagged routes inside that config key receive the digest. Omit `tags` to deliver to untagged/default routes. Make sure the tag exists on your Apprise server; unmatched tags return HTTP `204` with no delivery.
+- **`version=1` (query param):** Recommended for `caronc/apprise` API v1 servers. Python `apprise>=2.x` defaults to API v2 (`POST /notify` with an `X-Apprise-Config-ID` header), which v1 servers reject with `204`. If you omit `version=1`, CalWrangler automatically falls back to `version=1` and logs a warning suggesting you add it.
+
+### Testing & Troubleshooting Notifications
+
+Don't wait for a calendar change to verify your URL—test it immediately via the **Test Notification** button on the Web UI Dashboard / Config YAML page, or from the CLI:
+
+```bash
+calwrangler notify test --config config.yaml
+# Or test an ad-hoc URL before saving it to config.yaml:
+calwrangler notify test --url "apprise://apprise-host:8000/apprise?version=1&tags=calendar"
+```
+
+Any notification delivery failure during a sync run is recorded in the run's errors and surfaced on the Dashboard banner and `/history` page.
 
 Sample notification digest:
 
